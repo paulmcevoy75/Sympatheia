@@ -35,6 +35,7 @@ class SynthVoice {
   double targetMidi;
   double glidePerSample = 0; // semitones per sample
   double detuneRatio = 1.0;
+  double _baseDetune = 1.0; // the voice's own detune (granular drifts around it)
   double phase = 0;
   double modPhase = 0;
   double vibPhase = 0;
@@ -99,6 +100,7 @@ class SynthVoice {
         attackInc = 1.0 / max(1.0, (attackMs ?? spec.attackMs) * kSampleRate / 1000),
         releaseDec = 1.0 / max(1.0, (releaseMs ?? spec.releaseMs) * kSampleRate / 1000) {
     detuneRatio = pow(2, detuneCents / 1200).toDouble();
+    _baseDetune = detuneRatio;
     rng = Random(serial * 7919 + 13);
     phase = rng!.nextDouble();
     vibPhase = rng!.nextDouble();
@@ -239,6 +241,11 @@ class SynthVoice {
         (spec.noiseQ ?? 0.0) >= 3.0) {
       toneFilter!.setBandpass(hzFromMidi(newMidi), spec.noiseQ!);
     }
+    // FIX: brass tone tracks the note (was fixed at the first pitch, so
+    // a pad that glided an octave changed timbre).
+    if (spec.source == SourceType.brass && toneFilter != null) {
+      toneFilter!.setLowpass(hzFromMidi(newMidi) * 5, 0.9);
+    }
   }
 
   void release({double? ms}) {
@@ -370,8 +377,10 @@ class SynthVoice {
           final density = max(1.0, spec.grainDensity ?? 20.0);
           final meanGap = max(0.0, kSampleRate / density - grainSamples);
           _grainWait = meanGap * (0.5 + rng!.nextDouble());
-          // ±50 cent drift per grain
-          detuneRatio = pow(2, (rng!.nextDouble() - 0.5) / 12).toDouble();
+          // ±50 cent drift per grain, around the voice's own detune
+          // (FIX: the drift used to replace the detune).
+          detuneRatio = _baseDetune *
+              pow(2, (rng!.nextDouble() - 0.5) / 12).toDouble();
         }
         final w = sin(pi * _grainPos);
         _grainPos += _grainInc;

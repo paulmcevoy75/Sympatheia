@@ -51,6 +51,13 @@ class InputRouter {
   double _dcPrevX = 0, _dcPrevY = 0; // bug #21
   double _gain = 1.0;
 
+  // Bytes left over from the last chunk when a chunk ends part-way
+  // through a sample frame (FIX: these were dropped, which on a stereo
+  // stream swapped left/right — or split samples — for the rest of the
+  // session).
+  final Uint8List _carry = Uint8List(64);
+  int _carryLen = 0;
+
   // Mono assembly buffer (ring of doubles, avoids List<double> growth churn)
   Float64List _mono = Float64List(16384);
   int _monoLen = 0;
@@ -193,6 +200,7 @@ class InputRouter {
     _humCheckDone = false;
     _dcPrevX = 0;
     _dcPrevY = 0;
+    _carryLen = 0;
 
     _sub = stream.listen(_onBytes, onError: (Object e) {
       debugPrint('InputRouter: stream error: $e');
@@ -235,13 +243,26 @@ class InputRouter {
 
   // ─── Byte handling ──────────────────────────────────────────────
 
-  void _onBytes(Uint8List bytes) {
-    if (bytes.length < 2) return;
-    final bd = ByteData.sublistView(bytes);
-    final totalSamples = bytes.length ~/ 2;
+  void _onBytes(Uint8List chunk) {
     final nCh = _numChannels;
-    final numFrames = totalSamples ~/ nCh;
+    final frameBytes = 2 * nCh;
+    // Prepend any partial frame from the previous chunk.
+    Uint8List bytes = chunk;
+    if (_carryLen > 0) {
+      bytes = Uint8List(_carryLen + chunk.length)
+        ..setRange(0, _carryLen, _carry)
+        ..setRange(_carryLen, _carryLen + chunk.length, chunk);
+      _carryLen = 0;
+    }
+    final numFrames = bytes.length ~/ frameBytes;
+    final used = numFrames * frameBytes;
+    final rest = bytes.length - used;
+    if (rest > 0 && rest <= _carry.length) {
+      _carry.setRange(0, rest, bytes, used);
+      _carryLen = rest;
+    }
     if (numFrames == 0) return;
+    final bd = ByteData.sublistView(bytes, 0, used);
 
     _maybeEmitRms(bd, numFrames, nCh);
 
