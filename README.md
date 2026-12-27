@@ -52,3 +52,9 @@ touch `lib/`. Delete the generated `test/widget_test.dart` if it appears.)
 | `lib/ui.dart`, `lib/state.dart` | Screen and settings |
 
 See `DEVIATIONS.md` for where this differs from the original spec.
+
+## Licence
+
+Copyright (C) 2026 Paul McEvoy
+
+Sympatheia is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed WITHOUT ANY WARRANTY. See [LICENSE](LICENSE) for the full text.
