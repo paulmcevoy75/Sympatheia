@@ -14,6 +14,7 @@ dependencies:
   fftea: ^1.5.0
   provider: ^6.1.0
   shared_preferences: ^2.2.0
+  url_launcher: ^6.3.0
 
 dev_dependencies:
   flutter_test:

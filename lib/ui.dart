@@ -10,6 +10,8 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'audio_engine.dart';
 import 'dsp_profile.dart';
@@ -18,6 +20,7 @@ import 'input_router.dart';
 import 'models.dart';
 import 'sound_worlds.dart';
 import 'state.dart';
+import 'tip_prompt.dart';
 
 const Color kBg = Color(0xFF141416);
 const Color kLabel = Color(0xFF8A8A8E);
@@ -100,6 +103,8 @@ class _MainScreenState extends State<MainScreen> {
   Timer? _warningTimer;
   Timer? _inactivityTimer;
   StreamSubscription<String>? _warningSub;
+  TipPrompt? _tip;
+  bool _showTip = false;
 
   @override
   void initState() {
@@ -108,6 +113,43 @@ class _MainScreenState extends State<MainScreen> {
     // bug #48: periodic, not one-shot.
     _inactivityTimer =
         Timer.periodic(const Duration(seconds: 1), (_) => _checkInactivity());
+    _loadTip();
+  }
+
+  static const _tipKey = 'sympatheia_tip_v1';
+
+  Future<void> _loadTip() async {
+    final prefs = await SharedPreferences.getInstance();
+    final tip = TipPrompt.fromJson(prefs.getString(_tipKey));
+    tip.onChanged = () => prefs.setString(_tipKey, tip.toJson());
+    _tip = tip;
+  }
+
+  void _tickTip() {
+    final tip = _tip;
+    if (tip == null) return;
+    final s = context.read<AppState>().latestState;
+    final playing = s != null && !s.silent;
+    if (tip.tick(playing: playing, now: DateTime.now())) {
+      setState(() => _showTip = true);
+    } else if (playing && _showTip) {
+      setState(() => _showTip = false); // never shown while music plays
+    }
+  }
+
+  void _tipAction(String action, [int? amount]) {
+    final tip = _tip;
+    setState(() => _showTip = false);
+    if (tip == null) return;
+    switch (action) {
+      case 'tip':
+        tip.stopForGood();
+        openTipLink(amount);
+      case 'later':
+        tip.maybeLater(DateTime.now());
+      case 'never':
+        tip.stopForGood();
+    }
   }
 
   @override
@@ -129,6 +171,7 @@ class _MainScreenState extends State<MainScreen> {
 
   void _checkInactivity() {
     if (!mounted) return;
+    _tickTip();
     final app = context.read<AppState>();
     if (DateTime.now().difference(app.lastUiInteraction) >
             app.uiInactivityTimeout &&
@@ -151,34 +194,122 @@ class _MainScreenState extends State<MainScreen> {
       child: Scaffold(
         backgroundColor: kBg,
         body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _StatusBar(app: app),
-                if (_warningMsg != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text(_warningMsg!, style: kAccentStyle),
-                  ),
-                const SizedBox(height: 24),
-                Expanded(
-                  child: AnimatedOpacity(
-                    opacity: app.minimalUI ? 0.15 : 1.0,
-                    duration: const Duration(milliseconds: 400),
-                    child: IgnorePointer(
-                      ignoring: app.minimalUI,
-                      child: _Body(
-                        app: app,
-                        openRowId: _openRowId,
-                        onToggleRow: _toggleRow,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _StatusBar(app: app),
+                      if (_warningMsg != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: Text(_warningMsg!, style: kAccentStyle),
+                        ),
+                      const SizedBox(height: 24),
+                      Expanded(
+                        child: AnimatedOpacity(
+                          opacity: app.minimalUI ? 0.15 : 1.0,
+                          duration: const Duration(milliseconds: 400),
+                          child: IgnorePointer(
+                            ignoring: app.minimalUI,
+                            child: _Body(
+                              app: app,
+                              openRowId: _openRowId,
+                              onToggleRow: _toggleRow,
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
                 ),
-              ],
-            ),
+              ),
+              if (_showTip)
+                Positioned(
+                  right: 16,
+                  bottom: 16,
+                  child: _TipCard(onAction: _tipAction),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Opens the PayPal tip page in the browser. The app never handles money.
+Future<void> openTipLink([int? amountUsd]) async {
+  try {
+    await launchUrl(tipUri(amountUsd), mode: LaunchMode.externalApplication);
+  } catch (e) {
+    debugPrint('Could not open tip link: $e');
+  }
+}
+
+class _TipCard extends StatefulWidget {
+  final void Function(String action, [int? amount]) onAction;
+  const _TipCard({required this.onAction});
+  @override
+  State<_TipCard> createState() => _TipCardState();
+}
+
+class _TipCardState extends State<_TipCard> {
+  int _amount = kTipAmounts[1];
+
+  @override
+  Widget build(BuildContext context) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 300),
+      child: Material(
+        color: const Color(0xFF1E1E21),
+        elevation: 4,
+        borderRadius: BorderRadius.circular(10),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Sympatheia is free, and made by one guitar maker. '
+                'If it\'s helping your playing, you can leave a tip.',
+                style: TextStyle(fontSize: 14, color: kValue, height: 1.35),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final a in kTipAmounts)
+                    ChoiceChip(
+                      label: Text('\$$a'),
+                      selected: _amount == a,
+                      onSelected: (_) => setState(() => _amount = a),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Wrap(
+                alignment: WrapAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => widget.onAction('never'),
+                    child: const Text('Don\'t ask again', style: kLabelStyle),
+                  ),
+                  TextButton(
+                    onPressed: () => widget.onAction('later'),
+                    child: const Text('Maybe later', style: kLabelStyle),
+                  ),
+                  TextButton(
+                    onPressed: () => widget.onAction('tip', _amount),
+                    child: const Text('Leave a tip', style: kAccentStyle),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       ),
@@ -291,6 +422,20 @@ class _Body extends StatelessWidget {
           isOpen: openRowId == 'output',
           onTap: () => onToggleRow('output'),
           child: _OutputPanel(app: app),
+        ),
+        _CollapsibleRow(
+          label: 'About',
+          value: 'Sympatheia',
+          isOpen: openRowId == 'about',
+          onTap: () => onToggleRow('about'),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: () => openTipLink(),
+              style: TextButton.styleFrom(padding: EdgeInsets.zero),
+              child: const Text('Support Sympatheia', style: kLabelStyle),
+            ),
+          ),
         ),
         const SizedBox(height: 24),
       ],

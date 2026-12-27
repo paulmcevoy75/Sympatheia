@@ -97,6 +97,8 @@ jobs:
           # Microphone permission + app name
           sed -i 's#<application#<uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>\n    <application#' "$M"
           sed -i 's#android:label="sympatheia"#android:label="Sympatheia"#' "$M"
+          # Let the tip link open the browser (Android 11+ package visibility)
+          sed -i 's#<queries>#<queries>\n        <intent>\n            <action android:name="android.intent.action.VIEW"/>\n            <data android:scheme="https"/>\n        </intent>#' "$M"
           cat "$M"
 
       - name: Get packages
