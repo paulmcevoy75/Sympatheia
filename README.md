@@ -11,7 +11,7 @@ cancelling for speakers).
 ## Download
 
 Latest build: **Releases → latest**
-(https://github.com/paulmcevoy75/Sympatheia/releases/tag/latest)
+(https://github.com/paulmcevoy75/Sympatheia/releases/latest)
 
 * Android: tap `Sympatheia.apk` (allow "install unknown apps"), grant
   microphone access.
@@ -49,6 +49,7 @@ touch `lib/`. Delete the generated `test/widget_test.dart` if it appears.)
 | `lib/synth_core.dart`, `lib/dsp.dart` | The synthesizer (pure Dart) |
 | `lib/synth.dart` | Streams the synth to the speakers via flutter_soloud |
 | `lib/audio_engine.dart` | Wires it all together |
+| `lib/update_check.dart` | Once-a-day check for a newer GitHub release (can be turned off in About) |
 | `lib/ui.dart`, `lib/state.dart` | Screen and settings |
 
 See `DEVIATIONS.md` for where this differs from the original spec.

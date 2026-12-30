@@ -21,6 +21,7 @@ import 'models.dart';
 import 'sound_worlds.dart';
 import 'state.dart';
 import 'tip_prompt.dart';
+import 'update_check.dart';
 
 const Color kBg = Color(0xFF141416);
 const Color kLabel = Color(0xFF8A8A8E);
@@ -105,6 +106,8 @@ class _MainScreenState extends State<MainScreen> {
   StreamSubscription<String>? _warningSub;
   TipPrompt? _tip;
   bool _showTip = false;
+  UpdateCheck? _update; // null until loaded; stays null in store builds
+  bool _playing = false;
 
   @override
   void initState() {
@@ -114,6 +117,7 @@ class _MainScreenState extends State<MainScreen> {
     _inactivityTimer =
         Timer.periodic(const Duration(seconds: 1), (_) => _checkInactivity());
     _loadTip();
+    if (kUpdateCheckIncluded) _loadUpdateCheck();
   }
 
   static const _tipKey = 'sympatheia_tip_v1';
@@ -123,6 +127,30 @@ class _MainScreenState extends State<MainScreen> {
     final tip = TipPrompt.fromJson(prefs.getString(_tipKey));
     tip.onChanged = () => prefs.setString(_tipKey, tip.toJson());
     _tip = tip;
+  }
+
+  static const _updateKey = 'sympatheia_update_v1';
+
+  Future<void> _loadUpdateCheck() async {
+    final prefs = await SharedPreferences.getInstance();
+    final update = UpdateCheck.fromJson(prefs.getString(_updateKey));
+    update.onChanged = () {
+      prefs.setString(_updateKey, update.toJson());
+      if (mounted) setState(() {});
+    };
+    if (mounted) setState(() => _update = update);
+  }
+
+  /// Once a second: track playing, and ask GitHub if a day has passed.
+  void _tickUpdateCheck() {
+    final s = context.read<AppState>().latestState;
+    final playing = s != null && !s.silent;
+    if (playing != _playing) setState(() => _playing = playing);
+    final update = _update;
+    final now = DateTime.now();
+    if (!playing && update != null && update.due(now)) {
+      unawaited(update.run(now));
+    }
   }
 
   void _tickTip() {
@@ -172,6 +200,7 @@ class _MainScreenState extends State<MainScreen> {
   void _checkInactivity() {
     if (!mounted) return;
     _tickTip();
+    _tickUpdateCheck();
     final app = context.read<AppState>();
     if (DateTime.now().difference(app.lastUiInteraction) >
             app.uiInactivityTimeout &&
@@ -186,6 +215,7 @@ class _MainScreenState extends State<MainScreen> {
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
+    final newVersion = _update?.notice;
     return Listener(
       behavior: HitTestBehavior.translucent,
       onPointerDown: (_) => app.touchUI(),
@@ -219,6 +249,7 @@ class _MainScreenState extends State<MainScreen> {
                               app: app,
                               openRowId: _openRowId,
                               onToggleRow: _toggleRow,
+                              update: _update,
                             ),
                           ),
                         ),
@@ -232,6 +263,15 @@ class _MainScreenState extends State<MainScreen> {
                   right: 16,
                   bottom: 16,
                   child: _TipCard(onAction: _tipAction),
+                )
+              else if (newVersion != null && !_playing)
+                Positioned(
+                  right: 16,
+                  bottom: 16,
+                  child: _UpdateNote(
+                    version: newVersion,
+                    onClose: () => _update?.dismiss(),
+                  ),
                 ),
             ],
           ),
@@ -247,6 +287,56 @@ Future<void> openTipLink([int? amountUsd]) async {
     await launchUrl(tipUri(amountUsd), mode: LaunchMode.externalApplication);
   } catch (e) {
     debugPrint('Could not open tip link: $e');
+  }
+}
+
+/// Opens the release page in the browser. Nothing is downloaded by the app.
+Future<void> openReleasePage() async {
+  try {
+    await launchUrl(kReleasePage, mode: LaunchMode.externalApplication);
+  } catch (e) {
+    debugPrint('Could not open release page: $e');
+  }
+}
+
+class _UpdateNote extends StatelessWidget {
+  final String version;
+  final VoidCallback onClose;
+  const _UpdateNote({required this.version, required this.onClose});
+
+  @override
+  Widget build(BuildContext context) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 300),
+      child: Material(
+        color: const Color(0xFF1E1E21),
+        elevation: 4,
+        borderRadius: BorderRadius.circular(10),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Version $version is available',
+                  style: const TextStyle(fontSize: 14, color: kValue)),
+              Wrap(
+                children: [
+                  TextButton(
+                    onPressed: openReleasePage,
+                    child: const Text('Download page', style: kAccentStyle),
+                  ),
+                  TextButton(
+                    onPressed: onClose,
+                    child: const Text('Close', style: kLabelStyle),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -355,7 +445,13 @@ class _Body extends StatelessWidget {
   final AppState app;
   final String? openRowId;
   final void Function(String) onToggleRow;
-  const _Body({required this.app, required this.openRowId, required this.onToggleRow});
+  final UpdateCheck? update;
+  const _Body({
+    required this.app,
+    required this.openRowId,
+    required this.onToggleRow,
+    required this.update,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -425,16 +521,31 @@ class _Body extends StatelessWidget {
         ),
         _CollapsibleRow(
           label: 'About',
-          value: 'Sympatheia',
+          value: 'Version $kAppVersion',
           isOpen: openRowId == 'about',
           onTap: () => onToggleRow('about'),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(
-              onPressed: () => openTipLink(),
-              style: TextButton.styleFrom(padding: EdgeInsets.zero),
-              child: const Text('Support Sympatheia', style: kLabelStyle),
-            ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (update != null)
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text('Check for new versions (once a day)',
+                          style: kLabelStyle),
+                    ),
+                    Switch(
+                      value: update!.enabled,
+                      onChanged: update!.setEnabled,
+                    ),
+                  ],
+                ),
+              TextButton(
+                onPressed: () => openTipLink(),
+                style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                child: const Text('Support Sympatheia', style: kLabelStyle),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 24),

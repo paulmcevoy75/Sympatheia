@@ -1,6 +1,6 @@
 name: sympatheia
 description: Ambient accompaniment engine — listens to your playing and responds.
-version: 0.2.0+2
+version: 0.3.0+3
 publish_to: none
 
 environment:

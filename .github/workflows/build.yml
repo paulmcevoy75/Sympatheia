@@ -97,6 +97,8 @@ jobs:
           # Microphone permission + app name
           sed -i 's#<application#<uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>\n    <application#' "$M"
           sed -i 's#android:label="sympatheia"#android:label="Sympatheia"#' "$M"
+          # Internet access for the once-a-day update check
+          sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <application#' "$M"
           # Let the tip link open the browser (Android 11+ package visibility)
           sed -i 's#<queries>#<queries>\n        <intent>\n            <action android:name="android.intent.action.VIEW"/>\n            <data android:scheme="https"/>\n        </intent>#' "$M"
           cat "$M"
@@ -123,17 +125,24 @@ jobs:
         with:
           path: dist
 
-      - name: Publish "latest" release
+      - name: Publish numbered release (skipped if this version is already out)
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
+          V=$(gh api -H 'Accept: application/vnd.github.raw' \
+            "repos/$REPO/contents/pubspec.yaml?ref=$GITHUB_SHA" \
+            | tr -d '\r' | sed -nE 's/^version: *([0-9]+\.[0-9]+\.[0-9]+).*/\1/p')
+          test -n "$V"
+          if gh release view "v$V" -R "$REPO" > /dev/null 2>&1; then
+            echo "v$V is already released; bump the version in pubspec.yaml to publish."
+            exit 0
+          fi
           cd dist
           cp Sympatheia-android/app-release.apk Sympatheia.apk
           (cd Sympatheia-windows && zip -qr ../Sympatheia-windows.zip .)
-          gh release delete latest -R "$REPO" -y --cleanup-tag || true
-          gh release create latest -R "$REPO" \
-            --title "Sympatheia (latest build)" \
+          gh release create "v$V" -R "$REPO" --latest \
+            --title "Sympatheia $V" \
             --notes "Built from ${GITHUB_SHA::7}. Android: tap Sympatheia.apk. Windows: download the zip, unzip, run sympatheia.exe." \
             --target "$GITHUB_SHA" \
             Sympatheia.apk Sympatheia-windows.zip
